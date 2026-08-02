@@ -1,54 +1,39 @@
-﻿using SPT.Reflection.Patching;
-using SPT.Reflection.Utils;
-using EFT;
+﻿using EFT;
 using EFT.InventoryLogic;
+using EFT.UI;
 using EFT.UI.DragAndDrop;
 using HarmonyLib;
-using System;
-using System.Collections.Generic;
-using System.Linq;
+using SPT.Reflection.Patching;
 using System.Reflection;
 using TMPro;
 using UnityEngine;
 
 namespace DrakiaXYZ.EquipFromWeaponRack.Patches
 {
-    // NOTE: Since this patch and EquipItemWindowListPath both patch the same class, I'm being lazy
-    //       here and inheriting. This allows me to not have to re-fetch a bunch of references
-    internal class TagWeaponRackPatch : EquipItemWindowListPatch
+    internal class TagWeaponRackPatch : ModulePatch
     {
-        protected static FieldInfo _itemViewListField;
-        protected static MethodInfo _isChildOfMethod;
+        protected static FieldInfo _inventoryControllerField;
+        protected static FieldInfo _viewListField;
 
         protected override MethodBase GetTargetMethod()
         {
-            // Call the parent GetTargetMethod to setup the static fields, but discard the result since we don't need it
-            base.GetTargetMethod();
+            var targetClass = typeof(EquipItemWindow);
 
-            _itemViewListField = AccessTools.GetDeclaredFields(_targetClass).Single(field => typeof(IEnumerable<KeyValuePair<Item, ItemView>>).IsAssignableFrom(field.FieldType));
+            _inventoryControllerField = AccessTools.Field(targetClass, "_inventoryController");
+            _viewListField = AccessTools.Field(targetClass, "_viewList");
 
-            Type isChildOfClass = PatchConstants.EftTypes.Single(x => x.GetMethod("ParentRecursiveCheck") != null);
-            _isChildOfMethod = AccessTools.Method(isChildOfClass, "IsChildOf", new Type[] { typeof(Item), typeof(Item) });
-
-            // Find the third method_* method that takes no parameters, and returns void
-            return AccessTools.GetDeclaredMethods(_targetClass).Where(x => 
-                x.GetParameters().Length == 0 && 
-                x.ReturnType == typeof(void) &&
-                x.Name.StartsWith("method_")
-            ).ElementAt(2);
+            return AccessTools.Method(targetClass, nameof(EquipItemWindow.RefreshItemViews));
         }
 
         [PatchPostfix]
         public static void PatchPostfix(object __instance)
         {
-            object inventoryControllerClass = _inventoryControllerClassField.GetValue(__instance);
-            var inventory = _inventoryProperty.GetValue(inventoryControllerClass) as Inventory;
+            var inventoryControllerClass = _inventoryControllerField.GetValue(__instance) as InventoryController;
+            var inventory = inventoryControllerClass.Inventory;
 
-            var items = _itemViewListField.GetValue(__instance) as IEnumerable<KeyValuePair<Item, ItemView>>;
-            foreach (KeyValuePair<Item, ItemView> keyValuePair in items)
+            var items = _viewListField.GetValue(__instance) as ViewList<Item, ItemView>;
+            foreach (var (item, itemView) in items)
             {
-                Item item = keyValuePair.Key;
-                ItemView itemView = keyValuePair.Value;
                 if (item == null || itemView == null) continue;
 
                 var tagPanel = itemView.transform.Find("TagPanel");
@@ -63,7 +48,7 @@ namespace DrakiaXYZ.EquipFromWeaponRack.Patches
                     if (!inventory.HideoutAreaStashes.ContainsKey(area)) continue;
                     var areaStash = inventory.HideoutAreaStashes[area];
 
-                    if ((bool)_isChildOfMethod.Invoke(null, new object[] { item, areaStash }))
+                    if (item.IsChildOf(areaStash))
                     {
                         inRack = true;
                         break;
